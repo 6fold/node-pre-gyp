@@ -7,8 +7,7 @@ const { pipeline } = require('stream/promises');
 const os = require('os');
 
 const tar = require('tar-fs');
-const { HttpsProxyAgent } = require('https-proxy-agent');
-const fetch = require('node-fetch');
+const { fetch, ProxyAgent } = require('undici');
 const { rimraf } = require('rimraf');
 
 const test = require('tape');
@@ -45,7 +44,7 @@ test('setup proxy server', (t) => {
   proxy.startServer({ port: proxyPort });
   process.env.https_proxy = process.env.http_proxy = proxyServer;
 
-  options.agent = new HttpsProxyAgent(proxyServer);
+  options.dispatcher = new ProxyAgent(proxyServer);
 
   // make sure the download directory deleted then create an empty one
   rimraf(downloadDir).then(() => {
@@ -107,7 +106,6 @@ test('verify node fetch with a proxy successfully downloads bcrypt pre-built', (
 // this is really just onFinish() but local to the tests in this file
 test(`cleanup after ${__filename}`, (t) => {
   proxy.stopServer();
-  delete process.env.NOCK_OFF;
   delete process.env.http_proxy;
   delete process.env.https_proxy;
   try {

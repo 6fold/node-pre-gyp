@@ -3,8 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const test = require('tape');
-const nock = require('nock');
 const install = require('../lib/install.js');
+const { setupMockAgent, teardownMockAgent, pendingCount } = require('./mock.util.js');
 const os = require('os');
 const rimraf = require('rimraf');
 
@@ -37,9 +37,8 @@ test('should fallback to authenticated download on 403 Forbidden', (t) => {
   run('node-pre-gyp', 'configure build package publish', '', app, {}, (buildErr) => {
     t.ifError(buildErr, 'Build and publish to mock S3 should succeed');
 
-    nock.cleanAll();
-    const publicScope = nock(origin)
-      .get(/\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/)
+    const pool = setupMockAgent(origin);
+    pool.intercept({ path: /\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/, method: 'GET' })
       .reply(403, 'Forbidden');
 
     const appDir = path.join(projectRoot, 'test', 'app1');
@@ -59,10 +58,10 @@ test('should fallback to authenticated download on 403 Forbidden', (t) => {
       delete process.env.AWS_ACCESS_KEY_ID;
       delete process.env.AWS_SECRET_ACCESS_KEY;
 
-      t.ok(publicScope.isDone(), 'Public HTTPS request was attempted (got 403)');
+      t.equal(pendingCount(), 0, 'Public HTTPS request was attempted (got 403)');
       t.ifError(err, 'Authenticated S3 download should succeed after 403');
 
-      nock.cleanAll();
+      teardownMockAgent();
       cleanMockS3();
       t.end();
     });
@@ -77,9 +76,8 @@ test('should fail gracefully when 403 and no AWS credentials', (t) => {
 
   const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
 
-  nock.cleanAll();
-  const publicScope = nock(origin)
-    .get(/\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/)
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: /\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/, method: 'GET' })
     .reply(403, 'Forbidden');
 
   const opts = {
@@ -99,18 +97,17 @@ test('should fail gracefully when 403 and no AWS credentials', (t) => {
     t.ok(err, 'Should error without credentials');
     t.ok(err.message.includes('AWS credentials not found'), 'Error should mention missing credentials');
     t.equal(err.statusCode, 403, 'Error should have 403 status code');
-    t.ok(publicScope.isDone(), 'Public HTTPS request was attempted');
+    t.equal(pendingCount(), 0, 'Public HTTPS request was attempted');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('should succeed with public binary (no 403)', (t) => {
   const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(/\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/)
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: /\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/, method: 'GET' })
     .reply(200, Buffer.from(targz, 'base64'));
 
   const opts = {
@@ -128,9 +125,9 @@ test('should succeed with public binary (no 403)', (t) => {
 
   install(opts, [], (err) => {
     t.ifError(err, 'Public binary install should succeed');
-    t.ok(scope.isDone(), 'Public download was completed');
+    t.equal(pendingCount(), 0, 'Public download was completed');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
@@ -138,9 +135,8 @@ test('should succeed with public binary (no 403)', (t) => {
 test('should handle 404 without triggering authenticated fallback', (t) => {
   const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
 
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(/\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/)
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: /\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/, method: 'GET' })
     .reply(404, 'Not Found');
 
   const opts = {
@@ -160,9 +156,9 @@ test('should handle 404 without triggering authenticated fallback', (t) => {
     t.ok(err, 'Should error with 404');
     t.ok(err.message.includes('404'), 'Error message should mention 404');
     t.notOk(err.message.includes('credentials'), 'Should not mention credentials for 404');
-    t.ok(scope.isDone(), 'HTTP request was completed');
+    t.equal(pendingCount(), 0, 'HTTP request was completed');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
