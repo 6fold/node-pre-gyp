@@ -22,7 +22,9 @@ steps:
   - id: install
     name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
     entrypoint: npm
-    args: ['ci', '--no-audit', '--no-fund']
+    # The in-house node image sets NODE_ENV=production, which makes npm ci omit
+    # devDependencies; lint/test need them, so include them explicitly.
+    args: ['ci', '--include=dev', '--no-audit', '--no-fund']
 
   - id: lint
     name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
