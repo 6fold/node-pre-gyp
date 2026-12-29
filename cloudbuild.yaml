@@ -16,31 +16,27 @@
 # not rescue non-underscore names), so the shell steps below deliberately
 # use only command substitutions and the _PUBLISH default form, neither of
 # which the scanner matches.
-# Step images use the in-house node builder (container-config/docker/nodejs/24)
-# instead of stock node:24, per house convention.
+# Step images use the in-house nodejs-rdkafka-builder image
+# (container-config/docker/nodejs/24-rdkafka-builder) instead of stock
+# node:24: per house convention, and because the test suite compiles
+# native addons via node-gyp and needs python3/make/g++ baked in (Cloud
+# Build steps run in separate containers, so an apk-add step would not
+# carry over to the test step).
 steps:
   - id: install
-    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs-rdkafka-builder:24
     entrypoint: npm
-    # The in-house node image sets NODE_ENV=production, which makes npm ci omit
-    # devDependencies; lint/test need them, so include them explicitly.
+    # Explicit --include=dev: the nodejs:24 base sets NODE_ENV=production,
+    # which would make npm ci omit devDependencies that lint/test need.
     args: ['ci', '--include=dev', '--no-audit', '--no-fund']
 
   - id: lint
-    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs-rdkafka-builder:24
     entrypoint: npm
     args: ['run', 'lint']
 
-  # The test suite compiles native addons via node-gyp; the alpine-based
-  # in-house image ships no build toolchain (stock node:24 is
-  # buildpack-deps-based and does), so install one here.
-  - id: native-build-tools
-    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
-    entrypoint: apk
-    args: ['add', '--no-cache', 'python3', 'make', 'g++']
-
   - id: test
-    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs-rdkafka-builder:24
     entrypoint: npm
     args: ['test']
 
@@ -59,7 +55,7 @@ steps:
           "$(gcloud auth print-access-token)" > /workspace/.npmrc
 
   - id: publish
-    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs-rdkafka-builder:24
     entrypoint: bash
     args:
       - -c
