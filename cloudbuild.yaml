@@ -37,8 +37,17 @@ steps:
 
   - id: test
     name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs-rdkafka-builder:24
-    entrypoint: npm
-    args: ['test']
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        # The test suite passes unknown flags through to `npm test` (e.g.
+        # --build-from-source); npm 12 rejects those with EUNKNOWNCONFIG and
+        # offers no escape hatch, so match upstream CI, which runs on the npm
+        # bundled with Node 24 (npm 11).
+        npm install -g npm@11
+        npm test
 
   - id: ar-auth
     name: gcr.io/cloud-builders/gcloud
