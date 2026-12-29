@@ -1,7 +1,7 @@
 {
   "name": "@mapbox/node-pre-gyp",
   "description": "Node.js native addon binary install tool",
-  "version": "3.0.0",
+  "version": "3.0.1-sixfold.0",
   "keywords": [
     "native",
     "addon",
@@ -20,16 +20,15 @@
   "bin": "./bin/node-pre-gyp",
   "main": "./lib/node-pre-gyp.js",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.17.0"
   },
   "dependencies": {
     "consola": "^3.2.3",
     "detect-libc": "^2.0.0",
-    "https-proxy-agent": "^7.0.5",
-    "node-fetch": "^2.6.7",
     "nopt": "^8.0.0",
     "semver": "^7.5.3",
-    "tar": "^8.1.2"
+    "tar": "^8.1.2",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.714.0",

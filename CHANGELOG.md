@@ -1,6 +1,7 @@
 # node-pre-gyp changelog
 
 ## master
+- Replace node-fetch and https-proxy-agent with undici for binary downloads, dropping two runtime dependencies with known advisories. The download timeout still covers response headers only; `--timeout 0` still disables it. Requires Node.js 22.17.0 or newer for the backported `Readable.fromWeb` used to convert undici response bodies.
 
 ## [3.0.0](https://github.com/mapbox/node-pre-gyp/releases/tag/v3.0.0)
 - Breaking: requires Node.js 22 or newer

@@ -6,9 +6,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const test = require('tape');
-const nock = require('nock');
 const tar = require('tar');
 const install = require('../lib/install.js');
+const { setupMockAgent, teardownMockAgent, pendingCount } = require('./mock.util.js');
 
 test('should follow redirects', (t) => {
   // always use mock host for this test
@@ -18,16 +18,15 @@ test('should follow redirects', (t) => {
   const targz = 'H4sICPr8u1oCA3kudGFyANPTZ6A5MDAwMDc1VQDTZhAaCGA0hGNobGRqZm5uZmxupGBgaGhiZsKgYMpAB1BaXJJYBHRKYk5pcioedeUZqak5+D2J5CkFhlEwCkbBKBjkAAAyG1ofAAYAAA==';
 
 
-  // clear existing mocks
-  nock.cleanAll();
-  // and create mock for an HTTP redirect
-  const scope = nock(origin)
-    .persist()
-    .get(/\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/)
+  // mock an HTTP redirect and its target
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: /\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/, method: 'GET' })
     .reply(302, '', {
-      'Location': `${origin}/otherapp.tar.gz`
-    })
-    .get('/otherapp.tar.gz')
+      headers: {
+        location: `${origin}/otherapp.tar.gz`
+      }
+    });
+  pool.intercept({ path: '/otherapp.tar.gz', method: 'GET' })
     .reply(200, Buffer.from(targz, 'base64'));
 
   const opts = {
@@ -49,8 +48,8 @@ test('should follow redirects', (t) => {
   // run the command by calling the function
   install(opts, [], (err) => {
     t.ifError(err); // worked fine
-    t.ok(scope.isDone()); // all mocks consumed
-    nock.cleanAll(); // clean this mock
+    t.equal(pendingCount(), 0); // all mocks consumed
+    teardownMockAgent();
     t.end();
   });
 });
@@ -67,9 +66,8 @@ test('download install calls back only after the binary is fully written', (t) =
   const tarball = path.join(work, 'pkg.tar.gz');
 
   tar.create({ gzip: true, file: tarball, cwd: work }, ['pkg']).then(() => {
-    nock.cleanAll();
-    const scope = nock(origin)
-      .get(/\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/)
+    const pool = setupMockAgent(origin);
+    pool.intercept({ path: /\/node-pre-gyp\/node-pre-gyp-test-app1\/v0.1.0\/Release\/node-v\d+-\S+.tar.gz/, method: 'GET' })
       .reply(200, fs.readFileSync(tarball));
 
     process.chdir(appDir);
@@ -84,12 +82,12 @@ test('download install calls back only after the binary is fully written', (t) =
 
     install(opts, [], (err) => {
       t.ifError(err);
-      t.ok(scope.isDone());
+      t.equal(pendingCount(), 0);
       const extracted = path.join(appDir, 'lib', 'binding', 'big.bin');
       t.equal(fs.statSync(extracted).size, data.length, 'binary is fully written when install calls back');
       fs.rmSync(extracted, { force: true });
       fs.rmSync(work, { recursive: true, force: true });
-      nock.cleanAll();
+      teardownMockAgent();
       t.end();
     });
   }, t.end);
@@ -99,13 +97,12 @@ test('should escape every plus in the url', (t) => {
   // always use mock host for this test
   const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
 
-  nock.cleanAll();
   const requested = [];
-  nock(origin)
-    .get(() => true)
-    .reply((uri) => {
-      requested.push(uri);
-      return [404];
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: () => true, method: 'GET' })
+    .reply((opts) => {
+      requested.push(opts.path);
+      return { statusCode: 404 };
     });
 
   const opts = {
@@ -124,7 +121,7 @@ test('should escape every plus in the url', (t) => {
   install(opts, [], (err) => {
     t.ok(err, 'the mock has no binary');
     t.deepEqual(requested, ['/0.1.0%2Bbuild.1/app1-0.1.0%2Bbuild.1.tar.gz']);
-    nock.cleanAll(); // clean this mock
+    teardownMockAgent();
     t.end();
   });
 });

@@ -7,8 +7,8 @@ const { pipeline } = require('stream/promises');
 const os = require('os');
 
 const tar = require('tar-fs');
-const { HttpsProxyAgent } = require('https-proxy-agent');
-const fetch = require('node-fetch');
+const { fetch, ProxyAgent } = require('undici');
+const { Readable } = require('stream');
 const { rimraf } = require('rimraf');
 
 const test = require('tape');
@@ -45,7 +45,7 @@ test('setup proxy server', (t) => {
   proxy.startServer({ port: proxyPort });
   process.env.https_proxy = process.env.http_proxy = proxyServer;
 
-  options.agent = new HttpsProxyAgent(proxyServer);
+  options.dispatcher = new ProxyAgent(proxyServer);
 
   // make sure the download directory deleted then create an empty one
   rimraf(downloadDir).then(() => {
@@ -89,7 +89,8 @@ test('verify node fetch with a proxy successfully downloads bcrypt pre-built', (
   getBcrypt()
     // wait for tar-fs to finish writing, not for the download to end, so the
     // cleanup test can't delete the directory while files are still written
-    .then((stream) => pipeline(stream, createUnzip(), tar.extract(downloadDir, tarOptions)))
+    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- Readable.fromWeb is stable on Node 22.17+ (backport) and 24+; the engines range spans 23.x where plugin data still lists it experimental
+    .then((stream) => pipeline(Readable.fromWeb(stream), createUnzip(), tar.extract(downloadDir, tarOptions)))
     // if no errors on download and the file is there that's good enough. napi version
     // differences make it harder to select a version that is loadable, and this test
     // is focused on proxy support.
@@ -107,7 +108,6 @@ test('verify node fetch with a proxy successfully downloads bcrypt pre-built', (
 // this is really just onFinish() but local to the tests in this file
 test(`cleanup after ${__filename}`, (t) => {
   proxy.stopServer();
-  delete process.env.NOCK_OFF;
   delete process.env.http_proxy;
   delete process.env.https_proxy;
   try {

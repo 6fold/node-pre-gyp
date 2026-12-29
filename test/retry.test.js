@@ -3,8 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const test = require('tape');
-const nock = require('nock');
 const install = require('../lib/install.js');
+const { setupMockAgent, teardownMockAgent, pendingCount } = require('./mock.util.js');
 
 const {
   resolve_retry_opts,
@@ -24,8 +24,7 @@ const projectRoot = path.join(__dirname, '..');
 const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
 
 /**
- * Builds the tarball path matcher. Returns a fresh RegExp each call because nock matching against a shared instance
- * is stateful and mismatches intermittently.
+ * Builds the tarball path matcher. Returns a fresh RegExp each call so every intercept owns its own matcher.
  *
  * @returns {RegExp} Matcher for the app1 test tarball path.
  */
@@ -34,7 +33,7 @@ function tarballPath() {
 }
 
 /**
- * Builds install options for the app1 fixture, pointed at the nock origin. Retry settings are passed through the same
+ * Builds install options for the app1 fixture, pointed at the mocked origin. Retry settings are passed through the same
  * gyp.opts path the feature uses, so a broken config copy shows up as a slow or failing test rather than a silent pass.
  *
  * @param {Object} [retryOpts] Retry settings to merge into opts, such as retries and retry_delay.
@@ -58,112 +57,105 @@ function buildOpts(retryOpts = {}) {
 }
 
 test('retries a 500 and succeeds on the second attempt', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).reply(500, 'Internal Server Error')
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(500, 'Internal Server Error');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ifError(err, 'install should succeed after retrying the 500');
-    t.ok(scope.isDone(), 'both the failed and the successful request were made');
+    t.equal(pendingCount(), 0, 'both the failed and the successful request were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries repeatedly while the host returns 503', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).reply(503, 'Service Unavailable')
-    .get(tarballPath()).reply(503, 'Service Unavailable')
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(503, 'Service Unavailable');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(503, 'Service Unavailable');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts({ retries: 3 }), [], (err) => {
     t.ifError(err, 'install should succeed on the third attempt');
-    t.ok(scope.isDone(), 'all three requests were made');
+    t.equal(pendingCount(), 0, 'all three requests were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries a 504 gateway timeout', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).reply(504, 'Gateway Time-out')
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(504, 'Gateway Time-out');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ifError(err, 'install should succeed after retrying the 504');
-    t.ok(scope.isDone(), 'both requests were made');
+    t.equal(pendingCount(), 0, 'both requests were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('gives up after exhausting retries and reports the status code', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).reply(500, 'Internal Server Error')
-    .get(tarballPath()).reply(500, 'Internal Server Error')
-    .get(tarballPath()).reply(500, 'Internal Server Error');
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(500, 'Internal Server Error');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(500, 'Internal Server Error');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(500, 'Internal Server Error');
 
   install(buildOpts({ retries: 2 }), [], (err) => {
     t.ok(err, 'install should fail once retries are exhausted');
     t.equal(err.statusCode, 500, 'error should carry statusCode for print_fallback_error');
     t.ok(err.message.includes('500'), 'error message should mention the status');
-    t.ok(scope.isDone(), 'exactly three attempts were made');
+    t.equal(pendingCount(), 0, 'exactly three attempts were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('reports statusCode on an exhausted 504, for the fallback diagnostic', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).reply(504, 'Gateway Time-out')
-    .get(tarballPath()).reply(504, 'Gateway Time-out');
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(504, 'Gateway Time-out');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(504, 'Gateway Time-out');
 
   install(buildOpts({ retries: 1 }), [], (err) => {
     t.ok(err, 'install should fail');
     t.equal(err.statusCode, 504, 'error should carry the 504 status code');
-    t.ok(scope.isDone(), 'both attempts were made');
+    t.equal(pendingCount(), 0, 'both attempts were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries a 429 rate limit response', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).reply(429, 'Too Many Requests')
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(429, 'Too Many Requests');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ifError(err, 'install should succeed after retrying the 429');
-    t.ok(scope.isDone(), 'both requests were made');
+    t.equal(pendingCount(), 0, 'both requests were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('does not retry a 404', (t) => {
-  nock.cleanAll();
-  const failing = nock(origin).get(tarballPath()).reply(404, 'Not Found');
-  const followUp = nock(origin).get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(404, 'Not Found');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ok(err, 'install should fail on 404');
     t.equal(err.statusCode, 404, 'error should carry the 404 status code');
-    t.ok(failing.isDone(), 'the 404 request was made');
-    t.notOk(followUp.isDone(), 'no second request was made');
+    t.equal(pendingCount(), 1, 'the 404 request was made and no second request was attempted');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
@@ -173,96 +165,90 @@ test('does not retry a 403, leaving the authenticated path to handle it', (t) =>
   delete process.env.AWS_SECRET_ACCESS_KEY;
   delete process.env.node_pre_gyp_mock_s3;
 
-  nock.cleanAll();
-  const failing = nock(origin).get(tarballPath()).reply(403, 'Forbidden');
-  const followUp = nock(origin).get(tarballPath()).reply(403, 'Forbidden');
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(403, 'Forbidden');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(403, 'Forbidden');
 
   install(buildOpts({ retries: 3 }), [], (err) => {
     t.ok(err, 'install should fail without credentials');
     t.equal(err.statusCode, 403, 'error should carry the 403 status code');
     t.ok(err.message.includes('AWS credentials not found'), 'should route to the authenticated path');
-    t.ok(failing.isDone(), 'the 403 request was made');
-    t.notOk(followUp.isDone(), 'the 403 was not retried');
+    t.equal(pendingCount(), 1, 'the 403 request was made and the 403 was not retried');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries a network error carrying a transient code', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).replyWithError({ code: 'ECONNRESET', message: 'read ECONNRESET' })
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' })
+    .replyWithError(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ifError(err, 'install should succeed after retrying the reset connection');
-    t.ok(scope.isDone(), 'both requests were made');
+    t.equal(pendingCount(), 0, 'both requests were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries a bare socket hang up with no error code', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).replyWithError(new Error('socket hang up'))
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).replyWithError(new Error('socket hang up'));
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ifError(err, 'install should succeed after retrying the hang up');
-    t.ok(scope.isDone(), 'both requests were made');
+    t.equal(pendingCount(), 0, 'both requests were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('does not retry ENOTFOUND', (t) => {
-  nock.cleanAll();
-  const failing = nock(origin)
-    .get(tarballPath())
-    .replyWithError({ code: 'ENOTFOUND', message: 'getaddrinfo ENOTFOUND' });
-  const followUp = nock(origin).get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' })
+    .replyWithError(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }));
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts(), [], (err) => {
     t.ok(err, 'install should fail on a DNS miss');
-    t.ok(failing.isDone(), 'the failing request was made');
-    t.notOk(followUp.isDone(), 'no second request was made');
+    t.equal(pendingCount(), 1, 'the failing request was made and no second request was attempted');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries a request that exceeds the per-attempt timeout', (t) => {
-  nock.cleanAll();
-  const scope = nock(origin)
-    .get(tarballPath()).delayConnection(200).reply(200, Buffer.from(targz, 'base64'))
-    .get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64')).delay(200);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts({ timeout: 20 }), [], (err) => {
     t.ifError(err, 'install should succeed after the slow attempt times out');
-    t.ok(scope.isDone(), 'both requests were made');
+    t.equal(pendingCount(), 0, 'both requests were made');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
 
 test('retries: 0 disables retrying', (t) => {
-  nock.cleanAll();
-  const failing = nock(origin).get(tarballPath()).reply(500, 'Internal Server Error');
-  const followUp = nock(origin).get(tarballPath()).reply(200, Buffer.from(targz, 'base64'));
+  const pool = setupMockAgent(origin);
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(500, 'Internal Server Error');
+  pool.intercept({ path: tarballPath(), method: 'GET' }).reply(200, Buffer.from(targz, 'base64'));
 
   install(buildOpts({ retries: 0 }), [], (err) => {
     t.ok(err, 'install should fail immediately');
     t.equal(err.statusCode, 500, 'error should carry the 500 status code');
-    t.ok(failing.isDone(), 'the failing request was made');
-    t.notOk(followUp.isDone(), 'no retry was attempted');
+    t.equal(pendingCount(), 1, 'the failing request was made and no retry was attempted');
 
-    nock.cleanAll();
+    teardownMockAgent();
     t.end();
   });
 });
@@ -278,7 +264,7 @@ test('is_retryable_status matches the retry decision table', (t) => {
 });
 
 test('is_retryable_error matches the retry decision table', (t) => {
-  ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH']
+  ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET']
     .forEach((code) => {
       t.ok(is_retryable_error({ code }), `${code} should be retryable`);
     });
@@ -287,8 +273,9 @@ test('is_retryable_error matches the retry decision table', (t) => {
   t.notOk(is_retryable_error(null), 'a missing error should not be retryable');
   t.notOk(is_retryable_error({ name: 'AbortError' }), 'a deliberate abort should not be retryable');
   t.notOk(is_retryable_error(new Error('something else entirely')), 'an unknown error should not be retryable');
-  t.ok(is_retryable_error({ type: 'request-timeout' }), 'a node-fetch request timeout should be retryable');
-  t.ok(is_retryable_error({ type: 'body-timeout' }), 'a node-fetch body timeout should be retryable');
+  t.ok(is_retryable_error({ name: 'TimeoutError' }), 'a per-attempt timeout should be retryable');
+  t.ok(is_retryable_error({ cause: { code: 'ECONNRESET' } }), 'an undici-wrapped network error should be retryable');
+  t.ok(is_retryable_error({ cause: { message: 'socket hang up' } }), 'a wrapped socket hang up should be retryable');
   t.ok(is_retryable_error(new Error('socket hang up')), 'a socket hang up should be retryable');
   t.end();
 });
