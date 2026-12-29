@@ -31,6 +31,14 @@ steps:
     entrypoint: npm
     args: ['run', 'lint']
 
+  # The test suite compiles native addons via node-gyp; the alpine-based
+  # in-house image ships no build toolchain (stock node:24 is
+  # buildpack-deps-based and does), so install one here.
+  - id: native-build-tools
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
+    entrypoint: apk
+    args: ['add', '--no-cache', 'python3', 'make', 'g++']
+
   - id: test
     name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
     entrypoint: npm
