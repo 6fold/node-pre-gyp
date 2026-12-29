@@ -1,7 +1,8 @@
 # CI for the sixfold fork of node-pre-gyp.
 # Mirrors upstream .github/workflows/ci.yml (npm ci, lint, test) and adds a
 # publish step to our Artifact Registry that is gated two ways:
-#   1. only on pushes to master (PR/branch builds never publish),
+#   1. only when the trigger passes _PUBLISH=publish (master trigger sets
+#      this; PR triggers pass skip),
 #   2. only when the manifest version is NOT already in AR — published
 #      versions are never overwritten, because consumer lockfiles pin
 #      integrity hashes against them.
@@ -28,8 +29,8 @@ steps:
       - -c
       - |
         set -euo pipefail
-        if [ "${BRANCH_NAME:-}" != "master" ]; then
-          echo "Branch '${BRANCH_NAME:-unknown}': publish disabled"
+        if [ "${_PUBLISH:-skip}" != "publish" ]; then
+          echo "Publish disabled for this build"
           exit 0
         fi
         printf '//europe-npm.pkg.dev/sixfold-general/npm-packages:_authToken=%s\n' \
