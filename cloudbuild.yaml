@@ -16,19 +16,21 @@
 # not rescue non-underscore names), so the shell steps below deliberately
 # use only command substitutions and the _PUBLISH default form, neither of
 # which the scanner matches.
+# Step images use the in-house node builder (container-config/docker/nodejs/24)
+# instead of stock node:24, per house convention.
 steps:
   - id: install
-    name: node:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
     entrypoint: npm
     args: ['ci', '--no-audit', '--no-fund']
 
   - id: lint
-    name: node:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
     entrypoint: npm
     args: ['run', 'lint']
 
   - id: test
-    name: node:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
     entrypoint: npm
     args: ['test']
 
@@ -47,7 +49,7 @@ steps:
           "$(gcloud auth print-access-token)" > /workspace/.npmrc
 
   - id: publish
-    name: node:24
+    name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs:24
     entrypoint: bash
     args:
       - -c
