@@ -1,10 +1,8 @@
 'use strict';
 
-const child_process = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
-const https = require('https');
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -14,26 +12,11 @@ const tar = require('tar');
 const install = require('../lib/install.js');
 
 /**
- * Generates an ephemeral self-signed certificate for 127.0.0.1. No key material is committed; the test disables TLS
- * verification for its duration because the install.js undici path does not forward custom CAs to the connector.
- *
- * @param {string} dir Directory to write key.pem and cert.pem into.
- */
-function makeSelfSignedCert(dir) {
-  child_process.execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-    '-keyout', path.join(dir, 'key.pem'),
-    '-out', path.join(dir, 'cert.pem'),
-    '-subj', '/CN=127.0.0.1',
-    '-addext', 'subjectAltName=IP:127.0.0.1'
-  ], { stdio: 'ignore' });
-}
-
-/**
  * Starts a counting HTTP CONNECT proxy on an ephemeral port. undici tunnels every protocol through CONNECT (TLS on
- * the tunnel only for https targets), so a plain-http proxy in front of an https origin exercises the full path.
- * net.Server does not emit 'connect', hence http.createServer. Accepted sockets are tracked so teardown can destroy
- * them: undici keeps pooled connections alive, which would otherwise hold the tape process open.
+ * the tunnel only for https targets), so a plain-http origin exercises the full clientFactory path without needing
+ * a certificate. net.Server does not emit 'connect', hence http.createServer. Accepted sockets are tracked so
+ * teardown can destroy them: undici keeps pooled connections alive, which would otherwise hold the tape process
+ * open.
  *
  * @param {Function} cb Receives { url, connectCount, teardown }.
  */
@@ -70,19 +53,15 @@ function startProxy(cb) {
 }
 
 /**
- * Starts an https tarball server on an ephemeral port using the self-signed cert in tlsDir.
+ * Starts a plain-http tarball server on an ephemeral port.
  *
  * @param {string} tarballPath Path to the tarball to serve for every request.
- * @param {string} tlsDir Directory holding key.pem and cert.pem.
  * @param {Function} cb Receives { url, teardown }.
  */
-function startTarballServer(tarballPath, tlsDir, cb) {
+function startTarballServer(tarballPath, cb) {
   const sockets = new Set();
   const body = fs.readFileSync(tarballPath);
-  const server = https.createServer({
-    key: fs.readFileSync(path.join(tlsDir, 'key.pem')),
-    cert: fs.readFileSync(path.join(tlsDir, 'cert.pem'))
-  }, (req, res) => {
+  const server = http.createServer((req, res) => {
     // undici holds connections alive and needs an explicit body terminator; without it the response never ends.
     res.setHeader('content-length', body.length);
     res.end(body);
@@ -93,7 +72,7 @@ function startTarballServer(tarballPath, tlsDir, cb) {
   });
   server.listen(0, '127.0.0.1', () => {
     cb({
-      url: `https://127.0.0.1:${server.address().port}`,
+      url: `http://127.0.0.1:${server.address().port}`,
       teardown: () => {
         for (const s of sockets) s.destroy();
         server.close();
@@ -102,8 +81,9 @@ function startTarballServer(tarballPath, tlsDir, cb) {
   });
 }
 
-test('downloads through an HTTP proxy via the install.js clientFactory path', (t) => {
+test('downloads through an HTTP proxy via the place_binary clientFactory path', (t) => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'npg-proxy-dl-'));
+  const targetDir = path.join(work, 'b');
   // random bytes under a directory prefix: tar's strip: 1 then leaves a real file behind, and a truncated body
   // cannot hide in gzip-compressible data.
   const data = crypto.randomBytes(1024 * 1024);
@@ -112,40 +92,22 @@ test('downloads through an HTTP proxy via the install.js clientFactory path', (t
   const tarball = path.join(work, 'pkg.tar.gz');
 
   tar.create({ gzip: true, file: tarball, cwd: work }, ['pkg']).then(() => {
-    makeSelfSignedCert(work);
-    startTarballServer(tarball, work, (origin) => {
+    startTarballServer(tarball, (origin) => {
       startProxy((proxy) => {
         process.env.http_proxy = proxy.url;
-        process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-        const opts = {
-          opts: {
-            'build-from-source': false,
-            'update-binary': true,
-            retries: 0
-          },
-          package_json: {
-            name: 'probe',
-            version: '1.0.0',
-            main: 'probe.js',
-            binary: {
-              module_name: 'probe',
-              module_path: path.join(work, 'b'),
-              host: origin.url,
-              remote_path: './',
-              package_name: 'probe.tar.gz'
-            }
-          }
-        };
+        fs.mkdirSync(targetDir, { recursive: true });
 
-        install(opts, [], (err) => {
+        // place_binary is driven directly (exported for tests) because the install() harness requires an https
+        // origin (versioning.validate_config), which would need a certificate - and the CI builder image ships
+        // without openssl. The proxy/clientFactory path under test is identical either way.
+        install.__test.place_binary(`${origin.url}/pkg.tar.gz`, targetDir, { retries: 0 }, (err) => {
           delete process.env.http_proxy;
-          delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
           origin.teardown();
           proxy.teardown();
           t.ifError(err);
           t.ok(proxy.connectCount() >= 1, 'the download went through the proxy CONNECT tunnel');
-          const extracted = path.join(work, 'b', 'probe.bin');
-          t.ok(fs.existsSync(extracted), 'the tarball was extracted into module_path');
+          const extracted = path.join(targetDir, 'probe.bin');
+          t.ok(fs.existsSync(extracted), 'the tarball was extracted into the target directory');
           if (fs.existsSync(extracted)) {
             t.equal(fs.statSync(extracted).size, data.length, 'the extracted binary is intact');
           }
