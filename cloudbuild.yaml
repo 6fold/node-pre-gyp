@@ -12,16 +12,22 @@
 # published version. The //host/project/repo/:_authToken key format (with
 # trailing slash) is what npm matches against --registry URLs.
 # Cloud Build scans this config for shell variable references and rejects
-# any that are not built-in or _-prefixed substitutions (ALLOW_LOOSE does
-# not rescue non-underscore names), so the shell steps below deliberately
-# use only command substitutions and the _PUBLISH default form, neither of
-# which the scanner matches.
+# any that are not built-in or _-prefixed substitutions. Substitution values
+# are substituted into the config text, and only the plain ${_VAR} form is
+# matched (${_VAR:-default} is not, and substitutions are NOT exported as
+# environment variables), so the gate below uses the plain form and the
+# substitutions block carries the default.
 # Step images use the in-house nodejs-rdkafka-builder image
 # (container-config/docker/nodejs/24-rdkafka-builder) instead of stock
 # node:24: per house convention, and because the test suite compiles
 # native addons via node-gyp and needs python3/make/g++ baked in (Cloud
 # Build steps run in separate containers, so an apk-add step would not
 # carry over to the test step).
+substitutions:
+  # Default for manual/ad-hoc builds; trigger values override (master:
+  # publish, PR: skip). The gate below must use the plain ${_PUBLISH} form.
+  _PUBLISH: skip
+
 steps:
   - id: install
     name: europe-docker.pkg.dev/sixfold-general/docker-images/nodejs-rdkafka-builder:24
@@ -56,7 +62,7 @@ steps:
       - -c
       - |
         set -euo pipefail
-        if [ "${_PUBLISH:-skip}" != "publish" ]; then
+        if [ "${_PUBLISH}" != "publish" ]; then
           echo "Publish disabled for this build"
           exit 0
         fi
