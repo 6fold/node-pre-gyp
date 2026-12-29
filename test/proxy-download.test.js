@@ -18,7 +18,7 @@ const install = require('../lib/install.js');
  * teardown can destroy them: undici keeps pooled connections alive, which would otherwise hold the tape process
  * open.
  *
- * @param {Function} cb Receives { url, connectCount, teardown }.
+ * @param {Function} cb Receives { url, connectCount, openSockets, teardown }.
  * @param {number} [failFirstConnectWith] When set, the first CONNECT is answered with this status
  *   instead of tunneling, to exercise retry of a transient proxy failure.
  */
@@ -51,6 +51,7 @@ function startProxy(cb, failFirstConnectWith) {
     cb({
       url: `http://127.0.0.1:${server.address().port}`,
       connectCount: () => connects,
+      openSockets: () => sockets.size,
       teardown: () => {
         for (const s of sockets) s.destroy();
         server.close();
@@ -109,8 +110,6 @@ test('downloads through an HTTP proxy via the place_binary clientFactory path', 
         // without openssl. The proxy/clientFactory path under test is identical either way.
         install.__test.place_binary(`${origin.url}/pkg.tar.gz`, targetDir, { retries: 0 }, (err) => {
           delete process.env.http_proxy;
-          origin.teardown();
-          proxy.teardown();
           t.ifError(err);
           t.ok(proxy.connectCount() >= 1, 'the download went through the proxy CONNECT tunnel');
           const extracted = path.join(targetDir, 'probe.bin');
@@ -118,8 +117,15 @@ test('downloads through an HTTP proxy via the place_binary clientFactory path', 
           if (fs.existsSync(extracted)) {
             t.equal(fs.statSync(extracted).size, data.length, 'the extracted binary is intact');
           }
-          fs.rmSync(work, { recursive: true, force: true });
-          t.end();
+          // undici keeps pooled sockets alive for its keep-alive timeout (4s by default); place_binary
+          // must destroy the dispatcher once the body is consumed, or the process lingers.
+          setTimeout(() => {
+            t.equal(proxy.openSockets(), 0, 'the proxy socket is closed after the download completes');
+            origin.teardown();
+            proxy.teardown();
+            fs.rmSync(work, { recursive: true, force: true });
+            t.end();
+          }, 300);
         });
       });
     });
@@ -158,4 +164,46 @@ test('retries a proxied download after a transient 503 on CONNECT', (t) => {
       }, 503);
     });
   }, t.end);
+});
+
+test('closes the proxy connection when a download times out against a silent proxy', (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'npg-silent-proxy-'));
+  const targetDir = path.join(work, 'b');
+  // A proxy that accepts the tunnel socket but never answers CONNECT: without destroying the dispatcher the
+  // socket stays open (headersTimeout is 0) and the process never exits.
+  const sockets = new Set();
+  // Only sockets that actually sent a CONNECT belong to the download. Other local tools sometimes probe
+  // ephemeral localhost ports (the Cursor editor sends `HEAD /` scans); counting those inbound connections
+  // as leaks would make this assertion flaky off-CI.
+  const tunnelSockets = new Set();
+  const server = net.createServer((s) => {
+    s.on('error', () => {});
+    sockets.add(s);
+    s.on('close', () => {
+      sockets.delete(s);
+      tunnelSockets.delete(s);
+    });
+    s.once('data', (d) => {
+      if (d.subarray(0, 7).toString('latin1') === 'CONNECT') tunnelSockets.add(s);
+    });
+  });
+  server.listen(0, '127.0.0.1', () => {
+    process.env.http_proxy = `http://127.0.0.1:${server.address().port}`;
+    // Port 45678 avoids the fetch spec's blocked-port list (port 1 is blocked and fails before any network
+    // activity); the target is never dialed because the CONNECT goes to the silent proxy.
+    install.__test.place_binary('http://127.0.0.1:45678/pkg.tar.gz', targetDir, { retries: 0, timeout: 300 }, (err) => {
+      delete process.env.http_proxy;
+      t.ok(err, 'the download fails');
+      t.equal(err.name, 'TimeoutError', 'the failure is the per-attempt timeout');
+      t.ok(err.message.includes('pkg.tar.gz'), 'the timeout message names the URL');
+      // Give dispatcher.destroy() a moment to close the tunnel socket; without the fix it stays open.
+      setTimeout(() => {
+        t.equal(tunnelSockets.size, 0, 'the proxy socket is closed after the timeout');
+        for (const s of sockets) s.destroy();
+        server.close();
+        fs.rmSync(work, { recursive: true, force: true });
+        t.end();
+      }, 300);
+    });
+  });
 });
