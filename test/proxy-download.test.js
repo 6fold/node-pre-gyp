@@ -18,13 +18,14 @@ const install = require('../lib/install.js');
  * teardown can destroy them: undici keeps pooled connections alive, which would otherwise hold the tape process
  * open.
  *
- * @param {Function} cb Receives { url, connectCount, openSockets, teardown }.
+ * @param {Function} cb Receives { url, connectCount, openTunnels, teardown }.
  * @param {number} [failFirstConnectWith] When set, the first CONNECT is answered with this status
  *   instead of tunneling, to exercise retry of a transient proxy failure.
  */
 function startProxy(cb, failFirstConnectWith) {
   let connects = 0;
   const sockets = new Set();
+  const tunnels = new Set();
   const server = http.createServer();
   server.on('connection', (s) => {
     sockets.add(s);
@@ -32,6 +33,10 @@ function startProxy(cb, failFirstConnectWith) {
   });
   server.on('connect', (req, clientSocket, head) => {
     connects += 1;
+    // Count only CONNECT tunnels: Cursor's editor probes localhost ports with plain HEAD requests, and
+    // those inbound connections are not the download's sockets.
+    tunnels.add(clientSocket);
+    clientSocket.on('close', () => tunnels.delete(clientSocket));
     if (failFirstConnectWith && connects === 1) {
       clientSocket.write(`HTTP/1.1 ${failFirstConnectWith} Error\r\ncontent-length: 0\r\n\r\n`);
       clientSocket.end();
@@ -51,7 +56,7 @@ function startProxy(cb, failFirstConnectWith) {
     cb({
       url: `http://127.0.0.1:${server.address().port}`,
       connectCount: () => connects,
-      openSockets: () => sockets.size,
+      openTunnels: () => tunnels.size,
       teardown: () => {
         for (const s of sockets) s.destroy();
         server.close();
@@ -120,7 +125,7 @@ test('downloads through an HTTP proxy via the place_binary clientFactory path', 
           // undici keeps pooled sockets alive for its keep-alive timeout (4s by default); place_binary
           // must destroy the dispatcher once the body is consumed, or the process lingers.
           setTimeout(() => {
-            t.equal(proxy.openSockets(), 0, 'the proxy socket is closed after the download completes');
+            t.equal(proxy.openTunnels(), 0, 'the proxy socket is closed after the download completes');
             origin.teardown();
             proxy.teardown();
             fs.rmSync(work, { recursive: true, force: true });
@@ -147,7 +152,7 @@ test('retries a proxied download after a transient 503 on CONNECT', (t) => {
       startProxy((proxy) => {
         process.env.http_proxy = proxy.url;
         fs.mkdirSync(targetDir, { recursive: true });
-        install.__test.place_binary(`${origin.url}/pkg.tar.gz`, targetDir, { retries: 2, retryDelay: 50 }, (err) => {
+        install.__test.place_binary(`${origin.url}/pkg.tar.gz`, targetDir, { retries: 2, retry_delay: 50 }, (err) => {
           delete process.env.http_proxy;
           origin.teardown();
           proxy.teardown();
