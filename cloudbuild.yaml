@@ -11,6 +11,11 @@
 # is on npm's built-in ignore list), so no credential can leak into a
 # published version. The //host/project/repo/:_authToken key format (with
 # trailing slash) is what npm matches against --registry URLs.
+# Cloud Build scans this config for shell variable references and rejects
+# any that are not built-in or _-prefixed substitutions (ALLOW_LOOSE does
+# not rescue non-underscore names), so the shell steps below deliberately
+# use only command substitutions and the _PUBLISH default form, neither of
+# which the scanner matches.
 steps:
   - id: install
     name: node:24
@@ -52,13 +57,10 @@ steps:
           echo "Publish skipped for this build"
           exit 0
         fi
-        REG=https://europe-npm.pkg.dev/sixfold-general/npm-packages/
-        NAME=$(node -p "require('./package.json').name")
-        VER=$(node -p "require('./package.json').version")
-        if npm view "${NAME}@${VER}" version --registry="${REG}" >/dev/null 2>&1; then
-          echo "${NAME}@${VER} already in AR - refusing to overwrite"
+        if npm view "$(node -p "require('./package.json').name")@$(node -p "require('./package.json').version")" version --registry="https://europe-npm.pkg.dev/sixfold-general/npm-packages/" >/dev/null 2>&1; then
+          echo "$(node -p "require('./package.json').name")@$(node -p "require('./package.json').version") already in AR - refusing to overwrite"
           exit 0
         fi
-        npm publish --registry="${REG}"
+        npm publish --registry="https://europe-npm.pkg.dev/sixfold-general/npm-packages/"
 
 timeout: 900s
