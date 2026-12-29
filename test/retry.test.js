@@ -278,6 +278,9 @@ test('is_retryable_error matches the retry decision table', (t) => {
   t.ok(is_retryable_error({ cause: { code: 'ECONNRESET' } }), 'an undici-wrapped network error should be retryable');
   t.ok(is_retryable_error({ cause: { message: 'socket hang up' } }), 'a wrapped socket hang up should be retryable');
   t.ok(is_retryable_error(new Error('socket hang up')), 'a socket hang up should be retryable');
+  t.ok(is_retryable_error({ message: 'Proxy response (503) !== 200 when HTTP Tunneling' }), 'a transient proxy CONNECT failure should be retryable');
+  t.notOk(is_retryable_error({ message: 'Proxy response (407) !== 200 when HTTP Tunneling' }), 'a permanent proxy CONNECT failure should not be retryable');
+  t.ok(is_retryable_error({ cause: { message: 'Proxy response (502) !== 200 when HTTP Tunneling' } }), 'a wrapped transient proxy CONNECT failure should be retryable');
   t.end();
 });
 

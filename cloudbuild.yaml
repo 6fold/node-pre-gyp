@@ -78,6 +78,7 @@ steps:
           echo "$(node -p "require('./package.json').name")@$(node -p "require('./package.json').version") already in AR - refusing to overwrite"
           exit 0
         fi
-        npm publish --registry="https://europe-npm.pkg.dev/sixfold-general/npm-packages/"
+        # Prerelease versions need an explicit dist-tag; 'sixfold' keeps npm's 'latest' tag untouched.
+        npm publish --registry="https://europe-npm.pkg.dev/sixfold-general/npm-packages/" --tag sixfold
 
 timeout: 900s
