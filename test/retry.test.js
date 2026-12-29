@@ -24,6 +24,14 @@ const targz = 'H4sICPr8u1oCA3gudGFyANPTZ6A5MDAwMDc1VQDTZhAaCGA0hGNobGRqZm5uZmxup
 const projectRoot = path.join(__dirname, '..');
 const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
 
+// Mirrors undici's real nesting for a failed proxy CONNECT: the rejection is a bare TypeError, the
+// cancellation error is its cause, and the AbortError carrying the proxy status is two levels below that.
+const nestedProxyError = (status) => new TypeError('fetch failed', {
+  cause: new Error('Request was cancelled.', {
+    cause: Object.assign(new Error(`Proxy response (${status}) !== 200 when HTTP Tunneling`), { code: 'UND_ERR_ABORTED' })
+  })
+});
+
 /**
  * Builds the tarball path matcher. Returns a fresh RegExp each call so every intercept owns its own matcher.
  *
@@ -281,6 +289,8 @@ test('is_retryable_error matches the retry decision table', (t) => {
   t.ok(is_retryable_error({ message: 'Proxy response (503) !== 200 when HTTP Tunneling' }), 'a transient proxy CONNECT failure should be retryable');
   t.notOk(is_retryable_error({ message: 'Proxy response (407) !== 200 when HTTP Tunneling' }), 'a permanent proxy CONNECT failure should not be retryable');
   t.ok(is_retryable_error({ cause: { message: 'Proxy response (502) !== 200 when HTTP Tunneling' } }), 'a wrapped transient proxy CONNECT failure should be retryable');
+  t.ok(is_retryable_error(nestedProxyError(503)), 'a deeply nested transient proxy failure should be retryable');
+  t.notOk(is_retryable_error(nestedProxyError(407)), 'a deeply nested permanent proxy failure should not be retryable');
   t.end();
 });
 
@@ -290,6 +300,9 @@ test('format_fetch_error folds the cause into the message', (t) => {
   });
   t.equal(format_fetch_error(wrapped), 'fetch failed (ECONNRESET: read ECONNRESET)', 'the cause code and message are appended');
   t.equal(format_fetch_error(new Error('response status 404 Not Found')), 'response status 404 Not Found', 'an error without a cause is unchanged');
+  t.equal(format_fetch_error(nestedProxyError(503)),
+    'fetch failed (UND_ERR_ABORTED: Proxy response (503) !== 200 when HTTP Tunneling)',
+    'the deepest cause is folded in when the error nests two levels deep');
   t.end();
 });
 
