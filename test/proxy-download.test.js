@@ -122,8 +122,8 @@ test('downloads through an HTTP proxy via the place_binary clientFactory path', 
           if (fs.existsSync(extracted)) {
             t.equal(fs.statSync(extracted).size, data.length, 'the extracted binary is intact');
           }
-          // undici keeps pooled sockets alive for its keep-alive timeout (4s by default); place_binary
-          // must destroy the dispatcher once the body is consumed, or the process lingers.
+          // place_binary destroys the dispatcher after the download so a socket left open by a timed-out
+          // CONNECT or an unread body cannot stop the process exiting.
           setTimeout(() => {
             t.equal(proxy.openTunnels(), 0, 'the proxy socket is closed after the download completes');
             origin.teardown();

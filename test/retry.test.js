@@ -25,7 +25,7 @@ const projectRoot = path.join(__dirname, '..');
 const origin = 'https://npg-mock-bucket.s3.us-east-1.amazonaws.com';
 
 // Mirrors undici's real nesting for a failed proxy CONNECT: the rejection is a bare TypeError, the
-// cancellation error is its cause, and the AbortError carrying the proxy status is two levels below that.
+// cancellation error is its cause, and the AbortError carrying the proxy status is one level below that.
 const nestedProxyError = (status) => new TypeError('fetch failed', {
   cause: new Error('Request was cancelled.', {
     cause: Object.assign(new Error(`Proxy response (${status}) !== 200 when HTTP Tunneling`), { code: 'UND_ERR_ABORTED' })
