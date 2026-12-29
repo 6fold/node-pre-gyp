@@ -10,6 +10,7 @@ const {
   resolve_retry_opts,
   is_retryable_status,
   is_retryable_error,
+  format_fetch_error,
   backoff_delay,
   DEFAULT_RETRIES,
   DEFAULT_RETRY_DELAY,
@@ -264,7 +265,7 @@ test('is_retryable_status matches the retry decision table', (t) => {
 });
 
 test('is_retryable_error matches the retry decision table', (t) => {
-  ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET']
+  ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']
     .forEach((code) => {
       t.ok(is_retryable_error({ code }), `${code} should be retryable`);
     });
@@ -277,6 +278,15 @@ test('is_retryable_error matches the retry decision table', (t) => {
   t.ok(is_retryable_error({ cause: { code: 'ECONNRESET' } }), 'an undici-wrapped network error should be retryable');
   t.ok(is_retryable_error({ cause: { message: 'socket hang up' } }), 'a wrapped socket hang up should be retryable');
   t.ok(is_retryable_error(new Error('socket hang up')), 'a socket hang up should be retryable');
+  t.end();
+});
+
+test('format_fetch_error folds the cause into the message', (t) => {
+  const wrapped = new TypeError('fetch failed', {
+    cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+  });
+  t.equal(format_fetch_error(wrapped), 'fetch failed (ECONNRESET: read ECONNRESET)', 'the cause code and message are appended');
+  t.equal(format_fetch_error(new Error('response status 404 Not Found')), 'response status 404 Not Found', 'an error without a cause is unchanged');
   t.end();
 });
 
